@@ -1,0 +1,5 @@
+"""takes the dark painted line of the shut lashes off the lower lid; pores and colour stay. python film/skin_lid.py man_head"""
+import os, shutil, numpy as np, skin_ai as A, skin_even as E
+f, k = os.path.join(A.O, 'tex.npz'), os.path.join(A.O, 'tex_mix.npz')
+if not os.path.exists(k): shutil.copy(f, k)
+i, P, N, R = A.texels(); z = np.load(k); col, conf = z['col'].astype('f4'), z['conf'].astype('f4'); L = np.log(np.clip(col, .003, 1)); m = E.lashes(P); X = E.Vox(P, .0015); w = (1-.999*np.clip(m*1.5, 0, 1))*np.clip(conf, .05, 1); low, _ = X.blur(L, w, .0055); d = L-low; g = d.mean(1, keepdims=True); hue = d-g; g2 = np.where(g < 0, -.11*np.tanh(-g/.11), .22*np.tanh(g/.22)); new = low+g2+hue*.55; a = np.clip(m*1.15, 0, 1)[:, None]; out = np.exp(L*(1-a)+new*a); np.savez(f, col=out.astype('f2'), conf=conf.astype('f2')); q = m > .6; print('LID points', int(q.sum()), 'darkest before/after %.3f / %.3f, middle %.3f / %.3f' % (np.percentile(col[q].mean(1), 1), np.percentile(out[q].mean(1), 1), np.median(col[q].mean(1)), np.median(out[q].mean(1))))

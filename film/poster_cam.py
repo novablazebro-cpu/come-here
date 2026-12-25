@@ -1,0 +1,8 @@
+"""an upright portrait of her out of the film scene. RES=1600x2000 blender -b film/act3a.blend --python film/poster_cam.py --python gpu.py -- OUT SAMPLES PCT FRAME"""
+import bpy, sys, os
+from mathutils import Vector
+F = int(sys.argv[-1]); sc = bpy.context.scene; sc.frame_set(F); dg = bpy.context.evaluated_depsgraph_get(); b = [bpy.data.objects['GhostView_Head'].evaluated_get(dg).matrix_world @ Vector(v) for v in bpy.data.objects['GhostView_Head'].evaluated_get(dg).bound_box]; c = sum(b, Vector())/8
+eb = [bpy.data.objects['Ghost_EyeL'].evaluated_get(dg).matrix_world @ Vector(v) for v in bpy.data.objects['Ghost_EyeL'].evaluated_get(dg).bound_box]; e = sum(eb, Vector())/8; P = [float(v) for v in os.environ.get('CAM', '.10,1.16,-.05').split(',')]; T = [float(v) for v in os.environ.get('AIM', '.0,.0,-.075').split(',')]
+p = Vector((c.x+P[0], e.y+P[1], c.z+P[2])); t = Vector((c.x+T[0], e.y, c.z+T[2])); k = bpy.data.objects.new('Portrait', bpy.data.cameras.new('Portrait')); sc.collection.objects.link(k); k.location = p; k.rotation_euler = (t-p).to_track_quat('-Z', 'Y').to_euler(); k.data.lens = float(os.environ.get('LENS', 62)); k.data.clip_start = .02; k.data.dof.use_dof = True; k.data.dof.focus_distance = (e-p).length-.012; k.data.dof.aperture_fstop = 2.8; m = sc.timeline_markers.new('Portrait', frame=F); m.camera = k; [sc.timeline_markers.remove(x) for x in list(sc.timeline_markers) if x.frame == F and x != m]
+to = bpy.data.objects.get('PhoneTorch'); q = float(os.environ.get('TORCH', 1)); en = to.data.energy; to.data.animation_data_clear(); to.data.energy = en*q
+print('PORTRAIT head', [round(v, 3) for v in c], 'eye', [round(v, 3) for v in e], 'camera', [round(v, 3) for v in p])

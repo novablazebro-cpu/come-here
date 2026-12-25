@@ -1,0 +1,23 @@
+"""Turns the finished skin colours into the texture files of the film: colour, roughness and relief.
+python film/skin_finish.py man_head [WIDTH]   -> textures/ghost/<what>_color.jpg _rough.jpg _height.png"""
+import sys, os, shutil, numpy as np, cv2, torch
+import skin_ai as A
+paint, ss = A.paint, (lambda a, b, x: (lambda t: t*t*(3-2*t))(np.clip((x-a)/(b-a), 0, 1)))
+OUTN = dict(man_hand_R='man_hands', man_hand_L='man_hands', ghost_head='head').get(A.WHAT, A.WHAT)
+def main():
+    i, P, N, R = A.texels(); col = np.load(os.path.join(A.O, 'tex.npz'))['col'].astype('f4'); H, W = A.H, A.W; on = np.zeros(H*W, bool); on[i] = True; on = on.reshape(H, W); head = 'head' in A.WHAT
+    j = i[:-1][np.diff(i) == 1][::50]; look = np.full(H*W, -1, 'i4'); look[i] = np.arange(len(i)); mm = np.median(np.linalg.norm(P[look[j+1]]-P[look[j]], axis=1))*1e3; A.say('one texture point is %.3f mm' % mm)
+    L = np.zeros(H*W, 'f4'); L[i] = np.log(np.clip(col @ np.array([.2126, .7152, .0722], 'f4'), .003, 1)); L = L.reshape(H, W); L = np.where(on, L, 0); sf = lambda x, s: A.soft(x, on, s); fine = np.where(on, sf(L, .10/mm)-sf(L, .75/mm), 0); mid = np.where(on, sf(L, .35/mm)-sf(L, 2.6/mm), 0); hairy = np.clip(sf((np.abs(L-sf(L, 1.2/mm)) > .30).astype('f4'), 2.5/mm)*3, 0, 1)
+    x, y, z = R[:, 0], R[:, 1], R[:, 2]-(.040 if A.MAN else 0); ax = np.abs(x); g = lambda c, w: np.exp(-.5*(((ax-c[0])/w[0])**2+((y-c[1])/w[1])**2+((z-c[2])/w[2])**2)); hg = np.empty(len(i), 'f4'); nz = np.empty((len(i), 2), 'f4')
+    pore = (.6+.9*g((.018, -.150, 1.505), (.020, .02, .018))+.4*g((.040, -.12, 1.50), (.02, .03, .02))) if head else np.full(len(i), .4, 'f4')
+    for a in range(0, len(i), 3000000): q = torch.as_tensor(R[a:a+3000000], device=A.dev); hg[a:a+3000000] = paint.skin_grain(q, torch.as_tensor(pore[a:a+3000000].astype('f4'), device=A.dev)).cpu().numpy(); nz[a:a+3000000, 0] = paint.fbm(q, 420, 4, seed=3).cpu().numpy(); nz[a:a+3000000, 1] = paint.fbm(q, 60, 3, seed=9).cpu().numpy()
+    f, m, hr = fine.ravel()[i], mid.ravel()[i], hairy.ravel()[i]; bd = ss(1.500, 1.470, z)*ss(1.36, 1.39, z)*ss(.0, -.03, y) if head else 0*z; h = .55*hg+(.055*np.clip(f*4, -1, .6)+.060*np.clip(m*2.5, -1, .7))*(1-.80*hr)*(1-.70*bd)+.015*nz[:, 0]
+    if not A.MAN:                                                                     # her sculpted wounds and veins stay in the relief, the new fine structure is added
+        T_ = os.path.join(A.R, 'textures', 'ghost'); [shutil.copy(os.path.join(T_, 'head'+k), os.path.join(T_, 'head_v0'+k)) for k in ('_rough.jpg', '_height.png') if not os.path.exists(os.path.join(T_, 'head_v0'+k))]; rd = lambda k: cv2.resize(cv2.imread(os.path.join(T_, 'head_v0'+k), cv2.IMREAD_UNCHANGED).astype('f4'), (W, H), interpolation=cv2.INTER_LINEAR).ravel()[i]; h = rd('_height.png')/65535*2.5-.9+.050*np.clip(f*4, -1, .7)+.055*np.clip(m*2.5, -1, .8); ro = rd('_rough.jpg')/255-.22*np.clip(f, -.2, .2)
+    elif head: t = (ax/.0255); lip = ss(1.02, .94, t)*ss(-.118, -.124, y)*ss(1.4685, 1.4670, z)*ss(1.4490, 1.4505, z); oil = g((0, -.150, 1.51), (.013, .03, .020))+.8*g((0, -.140, 1.585), (.035, .03, .020))+.5*g((0, -.14, 1.435), (.015, .03, .012)); ro = .485-.085*np.clip(oil, 0, 1)-.10*lip+.035*nz[:, 1]+.030*nz[:, 0]-.25*np.clip(f, -.2, .2); h = h+lip*(-.05*np.abs(np.sin(x/.00075+.8*nz[:, 1])))
+    else: ro = .52+.04*nz[:, 1]+.03*nz[:, 0]-.25*np.clip(f, -.2, .2)
+    out = {}
+    for n, v in (('col', A.srgb(col)), ('rough', np.clip(ro, .24, .85)[:, None]), ('hgt', h[:, None])): pg = np.zeros((H*W, v.shape[1]), 'f4'); pg[i] = v; out[n] = A.fill(pg.reshape(H, W, -1), on) if v.shape[1] > 1 else A.fill(np.repeat(pg.reshape(H, W, 1), 2, 2), on)[..., 0]
+    w = int(sys.argv[2]) if len(sys.argv) > 2 else W; T = os.path.join(A.R, 'textures', 'ghost'); rs = lambda a: cv2.resize(a, (w, w//2), interpolation=cv2.INTER_AREA) if w != W else a; c = rs(out['col']).clip(0, 1); r = np.random.default_rng(0).random(c.shape[:2]).astype('f4')[..., None]; hr = (-.9, 1.6) if not A.MAN else (-.9, .9) if head else (-.8, .8)
+    cv2.imwrite(os.path.join(T, OUTN+'_color.jpg'), (c*255+r*.9).clip(0, 255).astype(np.uint8)[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, 95]); cv2.imwrite(os.path.join(T, OUTN+'_rough.jpg'), (rs(out['rough'])*255+.5).clip(0, 255).astype(np.uint8), [cv2.IMWRITE_JPEG_QUALITY, 93]); cv2.imwrite(os.path.join(T, OUTN+'_height.png'), (((rs(out['hgt'])-hr[0])/(hr[1]-hr[0])).clip(0, 1)*65535).astype(np.uint16), [cv2.IMWRITE_PNG_COMPRESSION, 4]); A.say('TEXTURES', A.WHAT, c.shape, 'relief 1..99 %%: %.3f..%.3f mm' % tuple(np.percentile(h, [1, 99])), 'roughness %.2f' % ro.mean())
+if __name__ == '__main__': main()

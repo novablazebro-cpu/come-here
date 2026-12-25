@@ -1,0 +1,19 @@
+"""Saves render time without changing what the camera sees: light that has already bounced off something rough meets a plain version of every elaborate surface.
+apply() finds the average colour of each surface by a tiny test render once and keeps it in fin/lite_PART.json"""
+import bpy, os, json, time
+def heavy(m): return m and m.use_nodes and sum(n.type in ('TEX_NOISE', 'TEX_VORONOI', 'TEX_WAVE', 'TEX_IMAGE') for n in m.node_tree.nodes) >= 4 and any(n.type == 'BSDF_PRINCIPLED' for n in m.node_tree.nodes) and not any(n.type in ('BSDF_TRANSPARENT', 'BSDF_GLASS', 'EMISSION', 'BSDF_HAIR_PRINCIPLED') for n in m.node_tree.nodes) and not next(n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED').inputs['Emission Color'].is_linked
+def used(): return sorted({s.material.name for o in bpy.data.objects if not o.hide_render for s in o.material_slots if heavy(s.material)})
+def averages(names):
+    """mean colour of each material on a 2 x 2 m board, seen from above: 48 x 48 pixels of pure surface colour"""
+    import numpy as np; keep = bpy.context.window.scene if bpy.context.window else bpy.context.scene; sc = bpy.data.scenes.new('Swatch'); w = bpy.data.worlds.new('sw'); sc.world = w; w.use_nodes = True; w.node_tree.nodes['Background'].inputs[1].default_value = 1.; w.node_tree.nodes['Background'].inputs[0].default_value = (1, 1, 1, 1); me = bpy.data.meshes.new('b'); me.from_pydata([(-1, -7, 0), (1, -7, 0), (1, -5, 0), (-1, -5, 0)], [], [(0, 1, 2, 3)]); u = me.uv_layers.new(name='UVMap'); [setattr(l, 'uv', c) for l, c in zip(u.data, ((0, 0), (2, 0), (2, 2), (0, 2)))]; o = bpy.data.objects.new('b', me); sc.collection.objects.link(o); cd = bpy.data.cameras.new('c'); cd.type = 'ORTHO'; cd.ortho_scale = 2; c = bpy.data.objects.new('c', cd); c.location = (0, -6, 3); sc.collection.objects.link(c); sc.camera = c; r = sc.render; r.engine = 'CYCLES'; r.resolution_x = r.resolution_y = 48; r.resolution_percentage = 100; sc.cycles.samples = 8; sc.cycles.device = 'GPU'; sc.cycles.use_denoising = False; sc.cycles.max_bounces = 0; sc.view_settings.view_transform = 'Raw'; r.image_settings.file_format = 'OPEN_EXR'; vl = sc.view_layers[0]; vl.use_pass_diffuse_color = True; sc.use_nodes = True; nt = sc.node_tree; nt.nodes.clear(); rl = nt.nodes.new('CompositorNodeRLayers'); rl.scene = sc; co = nt.nodes.new('CompositorNodeComposite'); nt.links.new(next(q for q in rl.outputs if q.name in ('DiffCol', 'Diffuse Color', 'Diffuse Col')), co.inputs[0]); out = {}
+    for n in names:
+        me.materials.clear(); me.materials.append(bpy.data.materials[n]); r.filepath = '/tmp/sw.exr'; bpy.ops.render.render(scene=sc.name, write_still=True); im = bpy.data.images.load(r.filepath); a = np.empty(len(im.pixels), 'f4'); im.pixels.foreach_get(a); a = a.reshape(-1, 4)[:, :3]; out[n] = [round(float(v), 4) for v in np.clip(a, 0, 1).mean(0)]; bpy.data.images.remove(im)
+    bpy.data.scenes.remove(sc); return out
+def apply(d='/content/h/fin'):
+    part = os.path.splitext(os.path.basename(bpy.data.filepath))[0]; f = os.path.join(d, 'lite_%s.json' % part); t = time.time(); names = used()
+    A = json.load(open(f)) if os.path.exists(f) else {}
+    miss = [n for n in names if n not in A]
+    if miss: A.update(averages(miss)); json.dump(A, open(f, 'w'))
+    for n in names:
+        nt = bpy.data.materials[n].node_tree; ou = next(x for x in nt.nodes if x.type == 'OUTPUT_MATERIAL' and x.is_active_output); s = ou.inputs['Surface'].links[0].from_socket; lp = nt.nodes.new('ShaderNodeLightPath'); df = nt.nodes.new('ShaderNodeBsdfDiffuse'); df.inputs['Color'].default_value = (*A[n], 1); mx = nt.nodes.new('ShaderNodeMixShader'); nt.links.new(lp.outputs['Is Diffuse Ray'], mx.inputs[0]); nt.links.new(s, mx.inputs[1]); nt.links.new(df.outputs[0], mx.inputs[2]); nt.links.new(mx.outputs[0], ou.inputs['Surface'])
+    print('LITE', len(names), 'surfaces simplified for bounced light, %.0f s' % (time.time()-t), flush=True); return A
