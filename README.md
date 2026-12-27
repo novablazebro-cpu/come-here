@@ -39,9 +39,22 @@ bash render_film.sh 1             # the whole film; 3 instead of 1 on a machine 
 
 ## Is it really the same film?
 
-`verify.py` renders the pictures you choose, gives them the finish of the film and measures how alike they are. It also searches all 2,184 pictures of the published film for the one that fits your render best. That has to be exactly the right moment.
+`verify.py` renders the pictures you choose, gives them the finish of the film and measures how alike they are. It also searches all 2,184 pictures of the published film for the one that fits your render best. That has to be the right moment; in slow shots the picture right before or after it may fit just as well.
 
-<!-- RESULTS -->
+Tested on 27 December 2026 on a fresh Google Colab machine with a T4 card, using nothing but this public repository and its release:
+
+![Left the published film, right the same moments rendered on the test machine](media/render_check.jpg)
+
+| Part, picture | Moment in the film | Likeness (SSIM, 1 = identical) | Best other scene | Result |
+|---|---|---|---|---|
+| act1, 541 | 24.0 s | 0.989 | 0.36 | same picture |
+| act2a, 60 | 28.7 s | 0.985 | 0.46 | same picture |
+| act2b, 285 | 50.6 s | 0.985 | 0.66 | same picture |
+| act2b, 440 | 57.0 s | 0.979 | 0.56 | same picture |
+| act3a, 190 | 65.6 s | 0.980 | 0.65 | same picture |
+| act3b, 300 | 82.2 s | 0.983 | 0.63 | same picture |
+
+Setting up took 6 minutes, building a part 2 to 7 minutes, and the check 1 to 5 minutes. All 1,938 pictures were not rendered again in this test; that was done once, for the film itself.
 
 - Two renders are never equal to the last digit: noise and film grain are random and the film is compressed. That is why the check measures likeness instead of comparing files.
 - The published files themselves have checksums in [CHECKSUMS.sha256](CHECKSUMS.sha256).
